@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>🎙️ Jarvis Asistente de Voz</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+/* 🔴 Efecto de parpadeo del micrófono cuando no está escuchando */
+@keyframes parpadeoMic {
+  0%, 100% {
+    box-shadow: 0 0 8px 2px rgba(255, 60, 60, 0.8);
+    background: rgba(255, 255, 255, 0.1);
+  }
+  50% {
+    box-shadow: 0 0 18px 6px rgba(255, 60, 60, 0.2);
+    background: rgba(255, 0, 0, 0.15);
+  }
+}
+
+#micBtn.parpadeando {
+  animation: parpadeoMic 1.3s infinite ease-in-out;
+  border: 2px solid rgba(255, 60, 60, 0.7);
+}
+
+#micBtn {
+  position: fixed;
+  bottom: 25px;         /* 📍 lo baja */
+  right: 25px;          /* 📍 lo pega al borde derecho */
+  width: 65px;
+  height: 65px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #e5e7eb;
+  border: none;
+  border-radius: 50%;   /* 🔵 redondeado tipo "botón flotante" */
+  font-size: 28px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  z-index: 9999;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.35); /* 🌑 flotante sutil */
+  /* 👇 Estas dos líneas centran el ícono perfectamente */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#micBtn:hover {
+  background: rgba(255, 255, 255, 0.35);
+  transform: scale(1.12);
+}
+
+#panelManual {
+  margin-top: 40px;
+}
+#panelManual h2 {
+  color: #0ff;
+  margin-bottom: 10px;
+}
+#panelManual button {
+  background: #0f0;
+  color: #111;
+  font-size: 1.1em;
+  padding: 10px 25px;
+  border-radius: 10px;
+  margin: 8px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+#panelManual button:hover {
+  background: #5f5;
+}
+#panelFrecuencia {
+  margin-top: 40px;
+}
+#panelFrecuencia h2 {
+  color: #0ff;
+  margin-bottom: 10px;
+}
+#panelFrecuencia .slider-section {
+  margin-bottom: 20px;
+}
+#panelFrecuencia .manual-section {
+  display: flex;
+  justify-content: center;
+  align-items: baseline; /* 🔧 cambia center → baseline para alineación visual */
+  gap: 10px;
+}
+
+#panelFrecuencia input[type="number"] {
+  background: #222;
+  color: #0f0;
+  font-size: 1.1em;
+  text-align: center;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 0;           /* 🔧 ajusta padding para nivelar verticalmente */
+  width: 120px;
+  height: 45px;
+  box-sizing: border-box;
+  position: relative;
+  top: 0px;                 /* 🔧 leve ajuste de posición vertical */
+}
+
+#panelFrecuencia button {
+  background: #0f0;
+  color: #111;
+  font-size: 1.1em;
+  padding: 10px 0;
+  width: 120px;
+  height: 45px;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+#panelFrecuencia button:hover {
+  background: #5f5;
+}
+
+body {
+  font-family: Arial, sans-serif;
+  background: #111;
+  color: #0f0;
+  text-align: center;
+  padding-top: 60px;
+}
+h1 { font-size: 2em; margin: 0; }
+#texto { font-size: 1.1em; margin-top: 18px; white-space: pre-line; }
+.status { color: #0ff; font-style: italic; margin-top: 8px; }
+button {
+  background: #0f0; color: #111; font-size: 1.05em;
+  padding: 10px 22px; border: none; border-radius: 10px;
+  cursor: pointer; margin-top: 18px; transition: 0.15s;
+}
+button:hover { background: #5f5; }
+#nota { font-size: 0.9em; color: #9f9; margin-top: 6px; }
+/* ====== BOTÓN PANTALLA COMPLETA ====== */
+#fullscreenBtn {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #e5e7eb;
+  border: none;
+  border-radius: 10px;
+  font-size: 22px;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  z-index: 9999;
+}
+
+#fullscreenBtn:hover {
+  background: rgba(255, 255, 255, 0.3);
+  transform: scale(1.1);
+}
+</style>
+</head>
+<body>
+<!-- 🖥️ Botón para modo pantalla completa -->
+<button id="fullscreenBtn" title="Pantalla completa">🖥️</button>
+<!-- 🎙️ Botón activar/desactivar micrófono -->
+<button id="micBtn" title="Activar micrófono">🎙️</button>
+<h1>🎙️ Jarvis Asistente</h1>
+<p id="texto">🕐 Esperando “hola jarvich”...</p>
+<p class="status" id="estado">Micrófono activo 🎧</p>
+<button id="activarSonido">🔊 Activar sonido</button>
+<p id="nota">Tip: Haz clic en "Activar sonido" una vez si el audio no suena automáticamente.</p>
+<!-- 🔘 Panel de control manual -->
+<div id="panelManual" style="margin-top: 40px;">
+  <h2>⚙️ Control Manual</h2>
+  <button id="btnStart">🟢 START</button>
+  <button id="btnStop">🔴 STOP</button>
+</div>
+<!-- 🎚️ Control de Frecuencia -->
+<div id="panelFrecuencia">
+  <h2>🎚️ Control de Frecuencia</h2>
+  
+  <div class="slider-section">
+    <label for="sliderFreq">Frecuencia (Hz):</label><br>
+    <input type="range" id="sliderFreq" min="0" max="60" step="0.1" value="0" style="width:70%;margin-top:10px;">
+    <p id="valorSlider">🔸 0.00 Hz</p>
+  </div>
+
+  <div class="manual-section">
+    <input type="number" id="inputFreq" min="0" max="60" step="0.01" value="0" style="width:100px;padding:6px;border-radius:6px;border:none;text-align:center;">
+    <button id="btnSetFreq">⚡ SET</button>
+  </div>
+
+<script>
+/* ===========================
+   Jarvis voz → limpia comando
+   =========================== */
+
+const texto = document.getElementById('texto');
+const estado = document.getElementById('estado');
+const botonSonido = document.getElementById('activarSonido');
+
+let modoComando = false;
+let temporizador = null;
+let audioDesbloqueado = false;
+// --- Conexión MQTT ---
+const topic = "test/matlab/demoYefri";  // puedes cambiarlo si quieres
+const client = mqtt.connect("wss://broker.hivemq.com:8884/mqtt");
+
+client.on("connect", () => {
+  console.log("✅ Conectado a broker MQTT HiveMQ");
+  estado.innerText = "🌐 Conectado a MQTT (HiveMQ)";
+});
+client.on("reconnect", () => {
+  console.log("♻️ Reconectando a MQTT...");
+  estado.innerText = "♻️ Reconectando a MQTT...";
+});
+client.on("close", () => {
+  console.log("🔌 Conexión MQTT cerrada");
+  estado.innerText = "🔌 Desconectado de MQTT";
+});
+
+client.on("error", (err) => {
+  console.error("⚠️ Error MQTT:", err);
+  estado.innerText = "❌ Error al conectar MQTT";
+});
+
+// --- Wake words (variantes completas) ---
+const wakeWords = [
+  'hola jarvis','ola jarvis','hola yarvis','ola yarvis',
+  'hola jervis','ola jervis','hola yervis','ola yervis',
+  'hola jarvich','ola jarvich','hola yarvich','ola yarvich',
+  'hola llavich','ola llavich','hola llarvich','ola llarvich',
+  'hola jharvis','ola jharvis','hola jharvich','ola jharvich',
+  'hola yharvis','ola yharvis','hola yharvich','ola yharvich',
+  'holarvich','holarvis','hola yarbis','ola yarbis',
+  'hola yaris','ola yaris','hola yarbit','hola yarbis',
+  'hola yarlis','ola yarlis','hola yarmis','ola yarmis',
+  'hola jerry','ola jerry','hola jerry','ola jerry',
+  'hola yerlich','ola yerlich','hola yerlich','ola yerlich',
+  'hola yarbich','ola yarbich','hola llarbich','ola yarbeach',
+  'jarvis','yarvis','jervis','yervis','jarvich','yarvich',
+  'llavich','llarvich','jharvis','jharvich','yharvis','yharvich',
+  'holarvich','holarvis','yarbis','yaris','yarbit','yarbis',
+  'hola llaves','ola llaves','hola yaves','ola yaves',
+  'hola llaes','ola llaes','hola llave','ola llave',
+  'hola llarbes','ola llarbes','hola llarvis','ola llarvis',
+  'hola llabers','ola llabers','hola ylabes','ola ylabes',
+  'holallaves','holayaves','ola llabers','ola llabes',
+  'llaves','yaves','llaes','llabe','llabes','ylabes',
+  'llabers','llabes','llabiz','llabis','llabers','yabis',
+  'o la llaves','o la yaves','ol allaves','olayaves','llarvys',
+  'holallabes','holayabes','llavish','yavish','llabesito',
+  'yarlis','yarmis','jerry','yerlich','yarbich','llarbich','yarbeach','yarvich',
+  'o la jarvich','llarvis','o la yarvich','ol ayarvich','olayarvich'
+];
+
+// --- Variantes completas de ENCENDIDO/APAGADO (para mayor robustez en HTML) ---
+const cmdOnList = [
+  "prende motor","prender motor","enciende motor","encender motor",
+  "activa motor","activar motor","motor on","enciende el motor",
+  "prende el motor","prender el motor","activa el motor","activar el motor",
+  "arranca motor","arrancar motor","arranca el motor","arrancar el motor",
+  "enciendelo","enciéndelo","prendelo","préndelo",
+  "prende variador","prender variador","enciende variador","encender variador",
+  "activa variador","activar variador","variador on","enciende el variador",
+  "prende el variador","prender el variador","activa el variador","activar el variador",
+  "arranca variador","arrancar variador","arranca el variador","arrancar el variador",
+  "enciendelo","enciéndelo","prendelo","préndelo",
+  "enciende máquina","prende máquina","arranca máquina",
+  "variador adelante","inicia variador","iniciar variador","inicia el variador",
+  "enciende máquina","prende máquina","arranca máquina",
+  "motor adelante","inicia motor","iniciar motor","inicia el motor"
+];
+
+const cmdOffList = [
+  "apaga motor","apagar motor","desactiva motor","desactivar motor",
+  "detiene motor","detener motor","para motor","motor off",
+  "apaga el motor","apagar el motor","desactiva el motor","desactivar el motor",
+  "detiene el motor","detener el motor","para el motor",
+  "detén motor","detén el motor","deten el motor",
+  "apagalo","apágalo","desactivalo","desactívalo",
+  "para máquina","detiene máquina","apaga máquina","stop motor",
+  "apaga variador","apagar variador","desactiva variador","desactivar variador",
+  "detiene variador","detener variador","para variador","variador off",
+  "apaga el variador","apagar el variador","desactiva el variador","desactivar el variador",
+  "detiene el variador","detener el variador","para el variador",
+  "detén variador","detén el variador","deten el variador",
+  "frena motor","frenar motor","frena la máquina","detén la máquina"
+];
+
+// --- Util: reproducir bip ---
+function reproducirBip(frecuencia, duracion) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.value = frecuencia;
+  o.connect(g);
+  g.connect(ctx.destination);
+  o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duracion);
+  setTimeout(() => o.stop(), duracion * 1000);
+}
+
+// --- Botón para desbloquear audio (interacción requerida por navegadores) ---
+botonSonido.onclick = () => {
+  reproducirBip(600, 0.18);
+  audioDesbloqueado = true;
+  botonSonido.style.display = 'none';
+  texto.innerText = '✅ Sonido activado. Esperando “hola jarvich”…';
+};
+
+// --- SpeechRecognition setup ---
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SpeechRecognition) {
+  texto.innerText = '⚠️ Tu navegador no soporta SpeechRecognition.';
+  throw new Error('SpeechRecognition no soportado');
+}
+const recog = new SpeechRecognition();
+recog.lang = 'es-ES';
+recog.continuous = true;
+recog.interimResults = false;
+
+// --- Normaliza y chequea si una frase contiene alguna variante ---
+function containsAnyVariant(frase, variants) {
+  for (let v of variants) {
+    if (frase.includes(v)) return true;
+  }
+  return false;
+}
+
+// --- Función que toma la frase y devuelve el comando limpio o null ---
+function limpiarComando(fraseOriginal) {
+  // normalizar acentos y mayúsc/minúsc
+  let s = fraseOriginal.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+  // 1) Si coincide con cualquiera de las variantes de ON (buscamos coincidencia parcial con array)
+  for (let v of cmdOnList) {
+    if (s.includes(v)) return "prende motor";
+  }
+
+  // 2) OFF
+  for (let v of cmdOffList) {
+    if (s.includes(v)) return "apaga motor";
+  }
+
+// 3) FRECUENCIA: detecta número (ej: "frecuencia 45.5", "poner frecuencia 22,45", "45.5 hz")
+  const tieneNumero = /\d+([.,]\d+)?/.test(s); // detecta si hay un número en la frase
+  if (
+    s.includes("frecuencia") || s.includes("hz") || s.includes("hertz") ||
+    s.includes("herz") || s.includes("frecuncia") || s.includes("frecuensia") ||
+    s.includes("frecuecia") || s.includes("frecuancia") ||
+    s.includes("setear") || s.includes("setea") ||
+    s.includes("establecer") || s.includes("establece") ||
+    tieneNumero // 👈 ahora basta con que haya número para que entre
+  ) {
+    // extraer primer número decimal que encuentre
+    const m = s.match(/(\d+([.,]\d+)?)/);
+    if (m) {
+      const num = m[1].replace(",", ".");
+      // límite de seguridad: 0..60
+      const val = parseFloat(num);
+      if (!isNaN(val)) {
+        const valClamped = Math.max(0, Math.min(60, val));
+        return valClamped.toFixed(
+          (num.indexOf('.') > -1 || num.indexOf(',') > -1)
+            ? num.split(/[.,]/)[1].length
+            : 0
+        );
+      }
+    }
+  }
+
+  // no reconocido
+  return null;
+}
+// --- Manejo de resultados de reconocimiento ---
+recog.onresult = (event) => {
+  const frase = event.results[event.results.length - 1][0].transcript.toLowerCase().trim();
+  console.log('🗣️ Dijo:', frase);
+  texto.innerText = '🗣️ ' + frase;
+
+  if (!modoComando) {
+    // comprobar wake words
+    if (containsAnyVariant(frase, wakeWords)) {
+      modoComando = true;
+      texto.innerText = '🤖 Sí, mi señor... preparando escucha.';
+      micBtn.classList.remove('parpadeando');
+      recog.stop();
+      if (audioDesbloqueado) {
+        reproducirBip(500, 0.25);
+        const audio = new Audio('respuesta_jarvis.wav?v=' + new Date().getTime());
+        audio.play().catch(e => console.warn('⚠️ Error audio:', e));
+        audio.onended = () => {
+          reproducirBip(500, 0.25);
+          try { recog.start(); } catch(e) {}
+          texto.innerText = '🎧 Te escucho durante 5 segundos...';
+          // 5 segundos para el comando
+          temporizador = setTimeout(() => {
+            modoComando = false;
+            try { recog.stop(); } catch(e) {}
+            texto.innerText = '🕐 Tiempo agotado. Esperando “hola jarvis”…';
+            micBtn.classList.add('parpadeando');
+          }, 12000);
+        };
+      } else {
+        // sin audio desbloqueado: arrancar escucha de inmediato
+        try { recog.start(); } catch(e) {}
+        texto.innerText = '🎧 Te escucho durante 5 segundos...';
+        temporizador = setTimeout(() => {
+          modoComando = false;
+          try { recog.stop(); } catch(e) {}
+          texto.innerText = '🕐 Tiempo agotado. Esperando “hola jarvis”…';
+        }, 8000);
+      }
+    }
+  } else {
+    // ya en modo comando → procesar y enviar solo el comando limpio
+    clearTimeout(temporizador);
+    recog.stop();
+
+    const comandoLimpio = limpiarComando(frase);
+if (comandoLimpio) {
+  texto.innerText = '✅ Comando limpio: ' + comandoLimpio;
+
+  // Si el comando es un número (frecuencia), actualizar UI (slider + input + texto)
+  if (!isNaN(comandoLimpio)) {
+    const valor = parseFloat(comandoLimpio);
+    // limitar por seguridad (0..60)
+    const valorClamped = Math.max(0, Math.min(60, valor));
+    slider.value = valorClamped;
+    inputFreq.value = valorClamped.toFixed(2);
+    valorSlider.innerText = `🔸 ${valorClamped.toFixed(2)} Hz`;
+    console.log("🎚️ Frecuencia actualizada visualmente desde voz:", valorClamped);
+    // confirmación sonora opcional
+    reproducirBip(650, 0.15);
+  }
+
+  if (client && client.connected) {
+    client.publish(topic, comandoLimpio);
+    console.log("📤 Enviado por MQTT:", comandoLimpio);
+  } else {
+    console.warn("⚠️ Cliente MQTT no conectado.");
+  }
+  modoComando = false;          // Salimos del modo comando inmediatamente
+  try { recog.stop(); } catch(e) {}
+  clearTimeout(temporizador);   // Cancelar cualquier temporizador pendiente
+  texto.innerText += '\n🎤 Reconocimiento finalizado. Presiona 🎙️';
+  micBtn.classList.add('parpadeando'); // 🔴 Volver a parpadear después del comando
+} else {
+    texto.innerText = `❓ No se reconoció un comando válido.\n(📢 Reconocido: "${frase}")`;
+    console.warn("🗣️ Dijo pero no coincidió con ningún comando:", frase);
+    modoComando = false;            // ✅ Reinicia el modo comando
+    micBtn.classList.add('parpadeando'); // 🔴 Jarvis vuelve a inactivo
+    texto.innerText += '\n🎤 Reconocimiento finalizado. Presiona 🎙️';
+}
+  }
+};
+micBtn.classList.add('parpadeando'); // 🔴 comienza parpadeando al iniciar
+</script>
+<script>
+// =============================
+// 🔘 Botones manuales START / STOP
+// =============================
+document.getElementById('btnStart').onclick = () => {
+  if (client && client.connected) {
+    client.publish(topic, "prende motor");
+    console.log("📤 Enviado MQTT: prende motor (manual)");
+    texto.innerText = "✅ Motor encendido manualmente.";
+    reproducirBip(700, 0.2);
+  } else {
+    console.warn("⚠️ Cliente MQTT no conectado.");
+  }
+};
+
+document.getElementById('btnStop').onclick = () => {
+  if (client && client.connected) {
+    client.publish(topic, "apaga motor");
+    console.log("📤 Enviado MQTT: apaga motor (manual)");
+    texto.innerText = "🛑 Motor apagado manualmente.";
+    reproducirBip(300, 0.2);
+  } else {
+    console.warn("⚠️ Cliente MQTT no conectado.");
+  }
+};
+// =============================
+// 🎚️ Control de Frecuencia
+// =============================
+
+const slider = document.getElementById('sliderFreq');
+const valorSlider = document.getElementById('valorSlider');
+const inputFreq = document.getElementById('inputFreq');
+const btnSetFreq = document.getElementById('btnSetFreq');
+
+// variable para controlar el retardo
+let enviarTimeout = null;
+
+// --- Cuando se mueve el slider ---
+slider.oninput = () => {
+  const valor = parseFloat(slider.value).toFixed(2);
+  valorSlider.innerText = `🔸 ${valor} Hz`;
+  inputFreq.value = valor; // 🔄 también actualiza el input numérico
+
+  // 🔁 cancelar el temporizador anterior (si el usuario sigue moviendo)
+  clearTimeout(enviarTimeout);
+
+  // 🕒 programar un nuevo envío con 300 ms de retardo
+  enviarTimeout = setTimeout(() => {
+    if (client && client.connected) {
+      client.publish(topic, valor);
+      console.log("📤 Enviado MQTT (slider con retardo):", valor);
+    } else {
+      console.warn("⚠️ Cliente MQTT no conectado.");
+    }
+  }, 300); // <--- ajusta este tiempo si quieres más/menos sensibilidad
+};
+
+// --- Cuando se presiona el botón SET ---
+btnSetFreq.onclick = () => {
+  let valor = parseFloat(inputFreq.value);
+  if (isNaN(valor)) valor = 0;
+  valor = Math.min(60, Math.max(0, valor));
+  inputFreq.value = valor.toFixed(2);
+  slider.value = valor;
+  valorSlider.innerText = `🔸 ${valor.toFixed(2)} Hz`;
+
+  if (client && client.connected) {
+    client.publish(topic, valor.toFixed(2));
+    console.log("📤 Enviado MQTT (manual SET):", valor.toFixed(2));
+    texto.innerText = `✅ Frecuencia seteada: ${valor.toFixed(2)} Hz`;
+    reproducirBip(650, 0.15);
+  } else {
+    console.warn("⚠️ Cliente MQTT no conectado.");
+  }
+};
+</script>
+<script>
+// =============================
+// 🖥️ Control de Pantalla Completa
+// =============================
+const fullscreenBtn = document.getElementById("fullscreenBtn");
+
+fullscreenBtn.addEventListener("click", async () => {
+  if (!document.fullscreenElement) {
+    try {
+      await document.documentElement.requestFullscreen();
+      fullscreenBtn.textContent = "🖥️";
+      fullscreenBtn.title = "Salir de pantalla completa";
+    } catch (err) {
+      console.warn("No se pudo activar pantalla completa:", err);
+    }
+  } else {
+    await document.exitFullscreen();
+    fullscreenBtn.textContent = "🖥️";
+    fullscreenBtn.title = "Pantalla completa";
+  }
+});
+
+// 🎙️ Control de Micrófono Manual
+// =============================
+const micBtn = document.getElementById("micBtn");
+
+micBtn.addEventListener("click", () => {
+  try {
+    recog.start();
+    micBtn.classList.remove('parpadeando'); // 👈 Detener parpadeo mientras escucha
+    micBtn.textContent = "🎙️";
+    micBtn.title = "Micrófono activado";
+    estado.innerText = "🎧 Micrófono activado nuevamente.";
+  } catch (e) {
+    console.warn("Error al iniciar micrófono:", e);
+    alert("No se pudo iniciar el micrófono, verifica los permisos.");
+  }
+});
+
+</script>
+</body>
+</html>
